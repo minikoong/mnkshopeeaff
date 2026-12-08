@@ -156,13 +156,9 @@
 </div>
 
 <script>
-  // ⚠️ IMPORTANT: replace this with YOUR OWN Shopee Affiliate ID
-  // Find it in your Shopee Affiliate Portal (affiliate.shopee.co.th) under
-  // "Custom Link" — it's the numeric ID shown in links you generate there.
   const AFFILIATE_ID = "15300180001";
-
-  // Shopee's documented short-link redirect domain for Thailand
   const REDIRECT_DOMAIN = "s.shopee.co.th";
+  const RESOLVER_ENDPOINT = "https://shopee-link-resolver.minikoong.workers.dev";
 
   const urlInput = document.getElementById('productUrl');
   const subIdInput = document.getElementById('subId');
@@ -171,25 +167,44 @@
   const resultLink = document.getElementById('resultLink');
   const copyBtn = document.getElementById('copyBtn');
   const openLinkBtn = document.getElementById('openLinkBtn');
-
   const generateBtn = document.getElementById('generateBtn');
 
-  // Your own Cloudflare Worker that looks up where a shortened th.shp.ee
-  // link actually points (see resolve-worker.js). Replace with your real
-  // Worker URL after deploying — looks like:
-  // https://shopee-link-resolver.YOUR-SUBDOMAIN.workers.dev
-  const RESOLVER_ENDPOINT = "https://shopee-link-resolver.minikoong.workers.dev/";
-
   async function resolveShortLink(shortUrl) {
-    const resp = await fetch(RESOLVER_ENDPOINT + "/?url=" + encodeURIComponent(shortUrl));
+    const resp = await fetch(`${RESOLVER_ENDPOINT}/?url=${encodeURIComponent(shortUrl)}`);
     if (!resp.ok) throw new Error("resolver error");
     const data = await resp.json();
     if (!data || !data.finalUrl) throw new Error("could not resolve");
     return data.finalUrl;
   }
 
+  function cleanShopeeUrl(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+
+      // 1. ย่อลิงก์หน้าสินค้าให้เป็นรูปแบบมาตรฐาน /product/ร้าน/สินค้า (ลิงก์สั้นและสะอาด)
+      let m = u.pathname.match(/\/(?:product|opaanlp)\/(\d+)\/(\d+)\/?$/);
+      if (!m) m = u.pathname.match(/-i\.(\d+)\.(\d+)/);
+      if (m) {
+        return `https://shopee.co.th/product/${m[1]}/${m[2]}`;
+      }
+
+      // 2. หน้าอื่นๆ (เช่น หน้าค้นหา/หน้าร้าน) ลบเฉพาะพารามิเตอร์ติดตามเก่าและ __mobile__ ออก
+      const paramsToRemove = [
+        'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+        'aff_id', 'affiliate_id', 'sub_id', 'smtt', 'sp_atk', 'xptdk',
+        'uls_trackid', 'mmp_pid', 'gads_t_sig', 'is_from_login', '__mobile__',
+        'share_channel_code'
+      ];
+      paramsToRemove.forEach(p => u.searchParams.delete(p));
+      return u.toString();
+    } catch {
+      return rawUrl;
+    }
+  }
+
   function buildAffiliateLink(destination) {
-    const encodedDestination = encodeURIComponent(destination);
+    const cleanUrl = cleanShopeeUrl(destination);
+    const encodedDestination = encodeURIComponent(cleanUrl);
     const subId = subIdInput.value.trim();
     let affLink = `https://${REDIRECT_DOMAIN}/an_redir?origin_link=${encodedDestination}&affiliate_id=${AFFILIATE_ID}`;
     if (subId) {
@@ -204,7 +219,7 @@
     resultBox.classList.remove('show');
 
     if (!raw || !/(shopee\.co\.th|shp\.ee)/i.test(raw)) {
-      errorMsg.textContent = "กรุณาวางลิงก์ Shopee ที่ถูกต้อง (เช่น shopee.co.th/... หรือ th.shp.ee/...)";
+      errorMsg.textContent = "กรุณาวางลิงก์ Shopee ที่ถูกต้อง (เช่น shopee.co.th/... หรือ s.shopee.co.th/...)";
       errorMsg.classList.add('show');
       return;
     }
@@ -221,7 +236,7 @@
       return;
     }
 
-    const isShortLink = /shp\.ee/i.test(destination);
+    const isShortLink = /(shp\.ee|s\.shopee\.co\.th)/i.test(destination);
 
     if (isShortLink) {
       generateBtn.disabled = true;
